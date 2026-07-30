@@ -56,7 +56,8 @@ type restUILimiterConfig struct {
 	blockDuration   time.Duration
 	trustedProxies  []netip.Prefix
 	cloudflareCIDRs []netip.Prefix
-	trustPseudoIPv6 bool
+	trustPseudoIPv6   bool
+	whitelistPrefixes []netip.Prefix
 }
 
 type restUIRateLimiter struct {
@@ -74,6 +75,7 @@ type restUIRateLimiter struct {
 	trustedProxies     []netip.Prefix
 	cloudflarePrefixes []netip.Prefix
 	trustPseudoIPv6    bool
+	whitelistPrefixes  []netip.Prefix
 	localBypassWarn    sync.Once
 }
 
@@ -127,6 +129,7 @@ func newRestUIRateLimiter(network string, metrics *common.Metrics) (*restUIRateL
 		trustedProxies:     cfg.trustedProxies,
 		cloudflarePrefixes: cfg.cloudflareCIDRs,
 		trustPseudoIPv6:    cfg.trustPseudoIPv6,
+			whitelistPrefixes:  cfg.whitelistPrefixes,
 	}
 	if metrics != nil {
 		metrics.RestUIActiveIPs.Set(0)
@@ -194,6 +197,16 @@ func readRestUILimiterConfig(network string) (restUILimiterConfig, error) {
 	cfg.trustedProxies = clientIPCfg.trustedProxies
 	cfg.cloudflareCIDRs = clientIPCfg.cloudflarePrefixes
 	cfg.trustPseudoIPv6 = clientIPCfg.trustPseudoIPv6
+
+	whitelistEnvName := prefix + "_REST_UI_WHITELIST_IPS"
+	whitelistValue := os.Getenv(whitelistEnvName)
+	if whitelistValue != "" {
+		cfg.whitelistPrefixes, err = parseCIDRList(whitelistEnvName, splitCIDRList(whitelistValue))
+		if err != nil {
+			return cfg, err
+		}
+		glog.Infof("REST/UI rate limiter whitelisted CIDRs (%s): %v", whitelistEnvName, cfg.whitelistPrefixes)
+	}
 	return cfg, nil
 }
 
@@ -250,6 +263,12 @@ func (l *restUIRateLimiter) wrapPublic(next http.Handler, basePath string) http.
 			})
 			next.ServeHTTP(w, r)
 			return
+		}
+		if len(l.whitelistPrefixes) > 0 {
+			if addr, ok := parseAddr(ip); ok && isWhitelistedIP(addr, l.whitelistPrefixes) {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 		ipKey := rateLimitKey(ip)
 		// blockKey keeps IPv6 at the full /128 so a temporary block never takes
