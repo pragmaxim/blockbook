@@ -1429,29 +1429,7 @@ func (s *PublicServer) apiIndex(r *http.Request, apiVersion int) (interface{}, e
 }
 
 func (s *PublicServer) apiBlockIndex(r *http.Request, apiVersion int) (interface{}, error) {
-	type resBlockIndex struct {
-		BlockHash string `json:"blockHash"`
-	}
-	var err error
-	var hash string
-	height := -1
-	if i := strings.LastIndexByte(r.URL.Path, '/'); i > 0 {
-		if h, err := strconv.Atoi(r.URL.Path[i+1:]); err == nil {
-			height = h
-		}
-	}
-	if height >= 0 {
-		hash, err = s.db.GetBlockHash(uint32(height))
-	} else {
-		_, hash, err = s.db.GetBestBlock()
-	}
-	if err != nil {
-		glog.Error(err)
-		return nil, err
-	}
-	return resBlockIndex{
-		BlockHash: hash,
-	}, nil
+	return serveREST(s, blockHashMethod, "block-index/", r, apiVersion)
 }
 
 func (s *PublicServer) apiBlockFilters(r *http.Request, apiVersion int) (interface{}, error) {
@@ -1539,30 +1517,7 @@ func (s *PublicServer) apiBlockFilters(r *http.Request, apiVersion int) (interfa
 }
 
 func (s *PublicServer) apiTx(r *http.Request, apiVersion int) (interface{}, error) {
-	var txid string
-	i := strings.LastIndexByte(r.URL.Path, '/')
-	if i > 0 {
-		txid = r.URL.Path[i+1:]
-	}
-	if len(txid) == 0 {
-		return nil, api.NewAPIError("Missing txid", true)
-	}
-	var tx *api.Tx
-	var err error
-	s.metrics.ExplorerViews.With(common.Labels{"action": "api-tx"}).Inc()
-	spendingTxs := false
-	p := r.URL.Query().Get("spending")
-	if len(p) > 0 {
-		spendingTxs, err = strconv.ParseBool(p)
-		if err != nil {
-			return nil, api.NewAPIError("Parameter 'spending' cannot be converted to boolean", true)
-		}
-	}
-	tx, err = s.api.GetTransaction(txid, spendingTxs, false)
-	if err == nil && apiVersion == apiV1 {
-		return s.api.TxToV1(tx), nil
-	}
-	return tx, err
+	return serveREST(s, transactionMethod, "tx/", r, apiVersion)
 }
 
 func (s *PublicServer) apiRawTx(r *http.Request, apiVersion int) (interface{}, error) {
@@ -1579,174 +1534,31 @@ func (s *PublicServer) apiRawTx(r *http.Request, apiVersion int) (interface{}, e
 }
 
 func (s *PublicServer) apiTxSpecific(r *http.Request, apiVersion int) (interface{}, error) {
-	var txid string
-	i := strings.LastIndexByte(r.URL.Path, '/')
-	if i > 0 {
-		txid = r.URL.Path[i+1:]
-	}
-	if len(txid) == 0 {
-		return nil, api.NewAPIError("Missing txid", true)
-	}
-	var tx json.RawMessage
-	var err error
-	s.metrics.ExplorerViews.With(common.Labels{"action": "api-tx-specific"}).Inc()
-	tx, err = s.chain.GetTransactionSpecific(&bchain.Tx{Txid: txid})
-	if err == bchain.ErrTxNotFound {
-		return nil, api.NewAPIError(fmt.Sprintf("Transaction '%v' not found", txid), true)
-	}
-	return tx, err
+	return serveREST(s, transactionSpecificMethod, "tx-specific/", r, apiVersion)
 }
 
 func (s *PublicServer) apiAddress(r *http.Request, apiVersion int) (interface{}, error) {
-	var addressParam string
-	i := strings.LastIndexByte(r.URL.Path, '/')
-	if i > 0 {
-		addressParam = r.URL.Path[i+1:]
-	}
-	if len(addressParam) == 0 {
-		return nil, api.NewAPIError("Missing address", true)
-	}
-	var address *api.Address
-	var err error
-	s.metrics.ExplorerViews.With(common.Labels{"action": "api-address"}).Inc()
-	page, pageSize, details, filter, _, _ := s.getAddressQueryParams(r, api.AccountDetailsTxidHistory, txsInAPI)
-	if err := s.api.ValidateProtocolsForChain(filter.Protocols); err != nil {
-		return nil, err
-	}
-	secondaryCoin := strings.ToLower(r.URL.Query().Get("secondary"))
-	address, err = s.api.GetAddress(addressParam, page, pageSize, details, filter, secondaryCoin)
-	if err == nil && apiVersion == apiV1 {
-		return s.api.AddressToV1(address), nil
-	}
-	return address, err
+	return serveREST(s, accountInfoMethod, "address/", r, apiVersion)
 }
 
 func (s *PublicServer) apiContract(r *http.Request, apiVersion int) (interface{}, error) {
-	var contract string
-	i := strings.LastIndex(r.URL.Path, "contract/")
-	if i > 0 {
-		contract = r.URL.Path[i+9:]
-	}
-	if len(contract) == 0 {
-		return nil, api.NewAPIError("Missing contract", true)
-	}
-	s.metrics.ExplorerViews.With(common.Labels{"action": "api-contract"}).Inc()
-	return s.api.GetContractInfoData(contract, strings.ToLower(r.URL.Query().Get("currency")), parseProtocolsQuery(r.URL.Query()["protocols"]))
+	return serveREST(s, contractInfoMethod, "contract/", r, apiVersion)
 }
 
 func (s *PublicServer) apiXpub(r *http.Request, apiVersion int) (interface{}, error) {
-	var xpub string
-	i := strings.LastIndex(r.URL.Path, "xpub/")
-	if i > 0 {
-		xpub = r.URL.Path[i+5:]
-	}
-	if len(xpub) == 0 {
-		return nil, api.NewAPIError("Missing xpub", true)
-	}
-	var address *api.Address
-	var err error
-	s.metrics.ExplorerViews.With(common.Labels{"action": "api-xpub"}).Inc()
-	page, pageSize, details, filter, _, gap := s.getAddressQueryParams(r, api.AccountDetailsTxidHistory, txsInAPI)
-	secondaryCoin := strings.ToLower(r.URL.Query().Get("secondary"))
-	address, err = s.api.GetXpubAddress(xpub, page, pageSize, details, filter, gap, secondaryCoin)
-	if err == nil && apiVersion == apiV1 {
-		return s.api.AddressToV1(address), nil
-	}
-	if err == api.ErrUnsupportedXpub {
-		err = api.NewAPIError("XPUB functionality is not supported", true)
-	}
-	return address, err
+	return serveREST(s, accountInfoMethod, "xpub/", r, apiVersion)
 }
 
 func (s *PublicServer) apiUtxo(r *http.Request, apiVersion int) (interface{}, error) {
-	var utxo []api.Utxo
-	var err error
-	if i := strings.LastIndex(r.URL.Path, "utxo/"); i > 0 {
-		desc := r.URL.Path[i+5:]
-		onlyConfirmed := false
-		c := r.URL.Query().Get("confirmed")
-		if len(c) > 0 {
-			onlyConfirmed, err = strconv.ParseBool(c)
-			if err != nil {
-				return nil, api.NewAPIError("Parameter 'confirmed' cannot be converted to boolean", true)
-			}
-		}
-		gap := validateIntParam(r.URL.Query().Get("gap"), 0, 0, maxGapValue)
-		utxo, err = s.api.GetXpubUtxo(desc, onlyConfirmed, gap)
-		if err == nil {
-			s.metrics.ExplorerViews.With(common.Labels{"action": "api-xpub-utxo"}).Inc()
-		} else {
-			utxo, err = s.api.GetAddressUtxo(desc, onlyConfirmed)
-			s.metrics.ExplorerViews.With(common.Labels{"action": "api-address-utxo"}).Inc()
-		}
-		if err == nil && apiVersion == apiV1 {
-			return s.api.AddressUtxoToV1(utxo), nil
-		}
-	}
-	return utxo, err
+	return serveREST(s, accountUtxoMethod, "utxo/", r, apiVersion)
 }
 
 func (s *PublicServer) apiBalanceHistory(r *http.Request, apiVersion int) (interface{}, error) {
-	var history []api.BalanceHistory
-	var fromTimestamp, toTimestamp int64
-	var err error
-	if i := strings.LastIndexByte(r.URL.Path, '/'); i > 0 {
-		gap := validateIntParam(r.URL.Query().Get("gap"), 0, 0, maxGapValue)
-		from := r.URL.Query().Get("from")
-		if from != "" {
-			fromTimestamp, err = strconv.ParseInt(from, 10, 64)
-			if err != nil {
-				return history, err
-			}
-		}
-		to := r.URL.Query().Get("to")
-		if to != "" {
-			toTimestamp, err = strconv.ParseInt(to, 10, 64)
-			if err != nil {
-				return history, err
-			}
-		}
-		var groupBy uint64
-		groupBy, err = strconv.ParseUint(r.URL.Query().Get("groupBy"), 10, 32)
-		if err != nil || groupBy == 0 {
-			groupBy = 3600
-		}
-		fiat := r.URL.Query().Get("fiatcurrency")
-		var fiatArray []string
-		if fiat != "" {
-			fiatArray = []string{fiat}
-		}
-		history, err = s.api.GetXpubBalanceHistory(r.URL.Path[i+1:], fromTimestamp, toTimestamp, fiatArray, gap, uint32(groupBy), s.is.BalanceHistoryMaxTxsREST, api.BalanceHistoryTransportREST)
-		if err == nil {
-			s.metrics.ExplorerViews.With(common.Labels{"action": "api-xpub-balancehistory"}).Inc()
-		} else if apiErr, ok := err.(*api.APIError); ok && apiErr.Public {
-			// A public error from the xpub path (e.g. the range spans too many
-			// transactions) is definitive for a valid xpub; do not retry as an
-			// address, which would mask it with an address-parse error.
-			return history, err
-		} else {
-			history, err = s.api.GetBalanceHistory(r.URL.Path[i+1:], fromTimestamp, toTimestamp, fiatArray, uint32(groupBy), s.is.BalanceHistoryMaxTxsREST, api.BalanceHistoryTransportREST)
-			s.metrics.ExplorerViews.With(common.Labels{"action": "api-address-balancehistory"}).Inc()
-		}
-	}
-	return history, err
+	return serveREST(s, balanceHistoryMethod, "balancehistory/", r, apiVersion)
 }
 
 func (s *PublicServer) apiBlock(r *http.Request, apiVersion int) (interface{}, error) {
-	var block *api.Block
-	var err error
-	s.metrics.ExplorerViews.With(common.Labels{"action": "api-block"}).Inc()
-	if i := strings.LastIndexByte(r.URL.Path, '/'); i > 0 {
-		page := validateIntParam(r.URL.Query().Get("page"), 0, 0, maxPageNumber)
-		// Every tx on a page is materialized from the tx cache/backend, so a caller that only
-		// needs a few txs of a busy block (e.g. a sampler) must be able to shrink the page.
-		pageSize := validateIntParam(r.URL.Query().Get("pageSize"), txsInAPI, 1, txsInAPI)
-		block, err = s.api.GetBlock(r.URL.Path[i+1:], page, pageSize)
-		if err == nil && apiVersion == apiV1 {
-			return s.api.BlockToV1(block), nil
-		}
-	}
-	return block, err
+	return serveREST(s, blockMethod, "block/", r, apiVersion)
 }
 
 func (s *PublicServer) apiBlockRaw(r *http.Request, apiVersion int) (interface{}, error) {
@@ -1786,31 +1598,7 @@ func readSendTxHexFromBody(body io.Reader, maxBodyBytes int64) (string, error) {
 }
 
 func (s *PublicServer) apiSendTx(r *http.Request, apiVersion int) (interface{}, error) {
-	var err error
-	var res resultSendTransaction
-	var hex string
-	s.metrics.ExplorerViews.With(common.Labels{"action": "api-sendtx"}).Inc()
-	if r.Method == http.MethodPost {
-		if r.ContentLength > maxSendTxBodyBytes {
-			return nil, api.NewAPIError("Tx blob too large", true)
-		}
-		hex, err = readSendTxHexFromBody(r.Body, maxSendTxBodyBytes)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		if i := strings.LastIndexByte(r.URL.Path, '/'); i > 0 {
-			hex = r.URL.Path[i+1:]
-		}
-	}
-	if len(hex) > 0 {
-		res.Result, err = s.chain.SendRawTransaction(hex, false)
-		if err != nil {
-			return nil, api.NewAPIError(err.Error(), true)
-		}
-		return res, nil
-	}
-	return nil, api.NewAPIError("Missing tx blob", true)
+	return serveREST(s, sendTransactionMethod, "sendtx/", r, apiVersion)
 }
 
 // apiAvailableVsCurrencies returns a list of available versus currencies

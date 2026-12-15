@@ -818,104 +818,8 @@ func (s *WebsocketServer) onDisconnect(c *websocketChannel) {
 }
 
 var requestHandlers = map[string]func(*WebsocketServer, *websocketChannel, *WsReq) (interface{}, error){
-	"getAccountInfo": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
-		r, err := unmarshalGetAccountInfoRequest(req.Params)
-		if err == nil {
-			if s.is.WsGetAccountInfoLimit > 0 {
-				c.getAddressInfoDescriptorsMux.Lock()
-				c.getAddressInfoDescriptors[r.Descriptor] = struct{}{}
-				l := len(c.getAddressInfoDescriptors)
-				c.getAddressInfoDescriptorsMux.Unlock()
-				if l > s.is.WsGetAccountInfoLimit {
-					if s.closeChannel(c, "limit_exceeded") {
-						glog.Info("Client ", c.id, " exceeded getAddressInfo limit, ", c.ip)
-						s.is.AddWsLimitExceedingIP(c.ip)
-					}
-					return
-				}
-			}
-			rv, err = s.getAccountInfo(r)
-		}
-		return
-	},
-	"getContractInfo": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
-		r := WsContractInfoReq{}
-		err = json.Unmarshal(req.Params, &r)
-		if err == nil {
-			rv, err = s.getContractInfo(r.Contract, strings.ToLower(r.Currency), r.Protocols)
-		}
-		return
-	},
 	"getInfo": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
 		return s.getInfo()
-	},
-	"getBlockHash": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
-		r := WsBlockHashReq{}
-		err = json.Unmarshal(req.Params, &r)
-		if err == nil {
-			rv, err = s.getBlockHash(r.Height)
-		}
-		return
-	},
-	"getBlock": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
-		if !s.is.ExtendedIndex {
-			return nil, errors.New("Not supported")
-		}
-		r := WsBlockReq{}
-		err = json.Unmarshal(req.Params, &r)
-		if err == nil {
-			r.Page, r.PageSize = sanitizePagingParams(r.Page, r.PageSize, maxWebsocketBlockPageSize, maxWebsocketBlockPageSize)
-			rv, err = s.getBlock(r.Id, r.Page, r.PageSize)
-		}
-		return
-	},
-	"getAccountUtxo": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
-		r := WsAccountUtxoReq{}
-		err = json.Unmarshal(req.Params, &r)
-		if err == nil {
-			rv, err = s.getAccountUtxo(r.Descriptor)
-		}
-		return
-	},
-	"getBalanceHistory": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
-		r := WsBalanceHistoryReq{}
-		err = json.Unmarshal(req.Params, &r)
-		if err == nil {
-			if r.From <= 0 {
-				r.From = 0
-			}
-			if r.To <= 0 {
-				r.To = 0
-			}
-			if r.GroupBy <= 0 {
-				r.GroupBy = 3600
-			}
-			rv, err = s.api.GetXpubBalanceHistory(r.Descriptor, r.From, r.To, r.Currencies, r.Gap, r.GroupBy, s.is.BalanceHistoryMaxTxsWS, api.BalanceHistoryTransportWS)
-			if apiErr, ok := err.(*api.APIError); ok && apiErr.Public {
-				// A public error from the xpub path (e.g. the range spans too many
-				// transactions) is definitive for a valid xpub; do not retry as an
-				// address, which would mask it with an address-parse error.
-			} else if err != nil {
-				rv, err = s.api.GetBalanceHistory(r.Descriptor, r.From, r.To, r.Currencies, r.GroupBy, s.is.BalanceHistoryMaxTxsWS, api.BalanceHistoryTransportWS)
-			}
-		}
-		return
-	},
-	"getTransaction": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
-		r := WsTransactionReq{}
-		err = json.Unmarshal(req.Params, &r)
-		if err == nil {
-			rv, err = s.getTransaction(r.Txid)
-		}
-		return
-	},
-	"getTransactionSpecific": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
-		r := WsTransactionSpecificReq{}
-		err = json.Unmarshal(req.Params, &r)
-		if err == nil {
-			rv, err = s.getTransactionSpecific(r.Txid)
-		}
-		return
 	},
 	"estimateFee": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
 		return s.estimateFee(req.Params)
@@ -923,15 +827,6 @@ var requestHandlers = map[string]func(*WebsocketServer, *websocketChannel, *WsRe
 	"longTermFeeRate": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
 		return s.longTermFeeRate()
 	},
-	"sendTransaction": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
-		r := WsSendTransactionReq{}
-		err = json.Unmarshal(req.Params, &r)
-		if err == nil {
-			rv, err = s.sendTransaction(r.Hex, r.DisableAlternativeRPC)
-		}
-		return
-	},
-
 	"getMempoolFilters": func(s *WebsocketServer, c *websocketChannel, req *WsReq) (rv interface{}, err error) {
 		r := WsMempoolFiltersReq{}
 		err = json.Unmarshal(req.Params, &r)
@@ -1145,73 +1040,6 @@ func privatePendingNonces(p *WsPrivatePending) []uint64 {
 	return out[:maxPrivatePendingNonces]
 }
 
-func (s *WebsocketServer) getAccountInfo(req *WsAccountInfoReq) (res *api.Address, err error) {
-	if err := s.api.ValidateProtocolsForChain(req.Protocols); err != nil {
-		return nil, err
-	}
-	var opt api.AccountDetails
-	switch req.Details {
-	case "tokens":
-		opt = api.AccountDetailsTokens
-	case "tokenBalances":
-		opt = api.AccountDetailsTokenBalances
-	case "txids":
-		opt = api.AccountDetailsTxidHistory
-	case "txslight":
-		opt = api.AccountDetailsTxHistoryLight
-	case "txs":
-		opt = api.AccountDetailsTxHistory
-	default:
-		opt = api.AccountDetailsBasic
-	}
-	var tokensToReturn api.TokensToReturn
-	switch req.Tokens {
-	case "used":
-		tokensToReturn = api.TokensToReturnUsed
-	case "nonzero":
-		tokensToReturn = api.TokensToReturnNonzeroBalance
-	default:
-		tokensToReturn = api.TokensToReturnDerived
-	}
-	filter := api.AddressFilter{
-		FromHeight:           uint32(req.FromHeight),
-		ToHeight:             uint32(req.ToHeight),
-		Contract:             req.ContractFilter,
-		Vout:                 api.AddressFilterVoutOff,
-		TokensToReturn:       tokensToReturn,
-		Protocols:            req.Protocols,
-		WithConfirmedNonce:   req.ConfirmedNonce,
-		PrivatePendingNonces: privatePendingNonces(req.PrivatePending),
-	}
-	req.Page, req.PageSize = sanitizeAccountPagingParams(req.Page, req.PageSize, txsOnPage, txsInAPI)
-	req.Gap = validateIntValue(req.Gap, 0, 0, maxGapValue)
-	a, err := s.api.GetXpubAddress(req.Descriptor, req.Page, req.PageSize, opt, &filter, req.Gap, strings.ToLower(req.SecondaryCurrency))
-	if err != nil {
-		return s.api.GetAddress(req.Descriptor, req.Page, req.PageSize, opt, &filter, strings.ToLower(req.SecondaryCurrency))
-	}
-	return a, nil
-}
-
-func (s *WebsocketServer) getContractInfo(contract string, currency string, protocols []string) (*api.ContractInfoResult, error) {
-	return s.api.GetContractInfoData(contract, currency, protocols)
-}
-
-func (s *WebsocketServer) getAccountUtxo(descriptor string) (api.Utxos, error) {
-	utxo, err := s.api.GetXpubUtxo(descriptor, false, 0)
-	if err != nil {
-		return s.api.GetAddressUtxo(descriptor, false)
-	}
-	return utxo, nil
-}
-
-func (s *WebsocketServer) getTransaction(txid string) (*api.Tx, error) {
-	return s.api.GetTransaction(txid, false, false)
-}
-
-func (s *WebsocketServer) getTransactionSpecific(txid string) (interface{}, error) {
-	return s.chain.GetTransactionSpecific(&bchain.Tx{Txid: txid})
-}
-
 func (s *WebsocketServer) getInfo() (*WsInfoRes, error) {
 	vi := common.GetVersionInfo()
 	bi := s.is.GetBackendInfo()
@@ -1236,24 +1064,6 @@ func (s *WebsocketServer) getInfo() (*WsInfoRes, error) {
 			Consensus:        bi.Consensus,
 		},
 	}, nil
-}
-
-func (s *WebsocketServer) getBlockHash(height int) (*WsBlockHashRes, error) {
-	h, err := s.db.GetBlockHash(uint32(height))
-	if err != nil {
-		return nil, err
-	}
-	return &WsBlockHashRes{
-		Hash: h,
-	}, nil
-}
-
-func (s *WebsocketServer) getBlock(id string, page, pageSize int) (interface{}, error) {
-	block, err := s.api.GetBlock(id, page, pageSize)
-	if err != nil {
-		return nil, err
-	}
-	return block, nil
 }
 
 func eip1559FeesToApi(fee *bchain.Eip1559Fee) *api.Eip1559Fee {
@@ -1373,15 +1183,6 @@ func (s *WebsocketServer) longTermFeeRate() (res interface{}, err error) {
 		FeePerUnit: feeRate.FeePerUnit.String(),
 		Blocks:     feeRate.Blocks,
 	}, nil
-}
-
-func (s *WebsocketServer) sendTransaction(tx string, disableAlternativeRPC bool) (res resultSendTransaction, err error) {
-	txid, err := s.chain.SendRawTransaction(tx, disableAlternativeRPC)
-	if err != nil {
-		return res, err
-	}
-	res.Result = txid
-	return
 }
 
 func (s *WebsocketServer) getMempoolFilters(r *WsMempoolFiltersReq) (res interface{}, err error) {
