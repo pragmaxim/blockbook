@@ -207,7 +207,7 @@ var websocketTestsEthereumType = []websocketTest{
 				DisableAlternativeRPC: true,
 			},
 		},
-		want: `{"id":"2","data":{"result":"9876"}}`,
+		want: `{"id":"2","data":{"result":"9876-backend-only"}}`,
 	},
 	{
 		name: "websocket getCurrentFiatRates token usd",

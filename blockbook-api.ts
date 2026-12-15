@@ -716,6 +716,8 @@ export interface WsAccountInfoReq {
     to?: number;
     /** Filter by specific contract address (for token data). */
     contractFilter?: string;
+    /** Filter account history by input/output side ('inputs', 'outputs'), or by numeric token/internal filter id, as REST's 'filter' query parameter. */
+    filter?: string;
     /** Currency code to convert values into (e.g. 'USD'). */
     secondaryCurrency?: string;
     /** Gap limit for XPUB scanning, if relevant. */
@@ -802,6 +804,10 @@ export interface WsBlockFiltersBatchReq {
 export interface WsAccountUtxoReq {
     /** Address or XPUB descriptor to retrieve UTXOs for. */
     descriptor: string;
+    /** If true, return only confirmed UTXOs. */
+    confirmed?: boolean;
+    /** Gap limit for XPUB scanning, if relevant. */
+    gap?: number;
 }
 export interface WsBalanceHistoryReq {
     /** Address or XPUB descriptor to query history for. */
@@ -820,6 +826,8 @@ export interface WsBalanceHistoryReq {
 export interface WsTransactionReq {
     /** Transaction ID to retrieve details for. */
     txid: string;
+    /** If true, include the spending transaction of each output, when available. */
+    spending?: boolean;
 }
 export interface WsTransactionSpecificReq {
     /** Transaction ID for the detailed blockchain-specific data. */

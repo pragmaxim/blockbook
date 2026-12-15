@@ -873,7 +873,7 @@ var requestHandlers = map[string]func(*WebsocketServer, *websocketChannel, *WsRe
 		r := WsAccountUtxoReq{}
 		err = json.Unmarshal(req.Params, &r)
 		if err == nil {
-			rv, err = s.getAccountUtxo(r.Descriptor)
+			rv, err = s.getAccountUtxo(&r)
 		}
 		return
 	},
@@ -905,7 +905,7 @@ var requestHandlers = map[string]func(*WebsocketServer, *websocketChannel, *WsRe
 		r := WsTransactionReq{}
 		err = json.Unmarshal(req.Params, &r)
 		if err == nil {
-			rv, err = s.getTransaction(r.Txid)
+			rv, err = s.getTransaction(r.Txid, r.Spending)
 		}
 		return
 	},
@@ -1177,7 +1177,7 @@ func (s *WebsocketServer) getAccountInfo(req *WsAccountInfoReq) (res *api.Addres
 		FromHeight:           uint32(req.FromHeight),
 		ToHeight:             uint32(req.ToHeight),
 		Contract:             req.ContractFilter,
-		Vout:                 api.AddressFilterVoutOff,
+		Vout:                 parseVoutFilter(req.Filter),
 		TokensToReturn:       tokensToReturn,
 		Protocols:            req.Protocols,
 		WithConfirmedNonce:   req.ConfirmedNonce,
@@ -1196,16 +1196,16 @@ func (s *WebsocketServer) getContractInfo(contract string, currency string, prot
 	return s.api.GetContractInfoData(contract, currency, protocols)
 }
 
-func (s *WebsocketServer) getAccountUtxo(descriptor string) (api.Utxos, error) {
-	utxo, err := s.api.GetXpubUtxo(descriptor, false, 0)
+func (s *WebsocketServer) getAccountUtxo(r *WsAccountUtxoReq) (api.Utxos, error) {
+	utxo, err := s.api.GetXpubUtxo(r.Descriptor, r.Confirmed, validateIntValue(r.Gap, 0, 0, maxGapValue))
 	if err != nil {
-		return s.api.GetAddressUtxo(descriptor, false)
+		return s.api.GetAddressUtxo(r.Descriptor, r.Confirmed)
 	}
 	return utxo, nil
 }
 
-func (s *WebsocketServer) getTransaction(txid string) (*api.Tx, error) {
-	return s.api.GetTransaction(txid, false, false)
+func (s *WebsocketServer) getTransaction(txid string, spending bool) (*api.Tx, error) {
+	return s.api.GetTransaction(txid, spending, false)
 }
 
 func (s *WebsocketServer) getTransactionSpecific(txid string) (interface{}, error) {

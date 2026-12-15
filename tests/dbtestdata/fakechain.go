@@ -203,6 +203,9 @@ func (c *fakeBlockChain) EstimateFee(blocks int) (v big.Int, err error) {
 
 func (c *fakeBlockChain) SendRawTransaction(tx string, disableAlternativeRPC bool) (v string, err error) {
 	if tx == "123456" {
+		if disableAlternativeRPC {
+			return "9876-backend-only", nil
+		}
 		return "9876", nil
 	}
 	return "", errors.New("Invalid data")

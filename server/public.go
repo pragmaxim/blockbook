@@ -1098,8 +1098,33 @@ func sanitizePagingParamsWithMaxOffset(page, pageSize, defaultPageSize, maxPageS
 	return page, pageSize
 }
 
+// parseVoutFilter reads the filter of an address's transactions: by its side, "inputs" or "outputs", or by the index
+// of an output; anything else leaves them unfiltered.
+func parseVoutFilter(filter string) int {
+	switch filter {
+	case "inputs":
+		return api.AddressFilterVoutInputs
+	case "outputs":
+		return api.AddressFilterVoutOutputs
+	}
+	if v, err := strconv.Atoi(filter); err == nil && v >= 0 {
+		return v
+	}
+	return api.AddressFilterVoutOff
+}
+
+// queryParam is the first of names the query has, so that a parameter can also be asked by its websocket name.
+func queryParam(r *http.Request, names ...string) string {
+	query := r.URL.Query()
+	for _, name := range names {
+		if value := query.Get(name); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func (s *PublicServer) getAddressQueryParams(r *http.Request, accountDetails api.AccountDetails, maxPageSize int) (int, int, api.AccountDetails, *api.AddressFilter, string, int) {
-	var voutFilter = api.AddressFilterVoutOff
 	page := validateIntParam(r.URL.Query().Get("page"), 0, 0, maxPageNumber)
 	pageSize := validateIntParam(r.URL.Query().Get("pageSize"), maxPageSize, 0, maxPageSize)
 	page, pageSize = sanitizeAccountPagingParams(page, pageSize, maxPageSize, maxPageSize)
@@ -1107,15 +1132,7 @@ func (s *PublicServer) getAddressQueryParams(r *http.Request, accountDetails api
 	to := validateIntParam(r.URL.Query().Get("to"), 0, 0, 10000000000)
 
 	filterParam := r.URL.Query().Get("filter")
-	if len(filterParam) > 0 {
-		if filterParam == "inputs" {
-			voutFilter = api.AddressFilterVoutInputs
-		} else if filterParam == "outputs" {
-			voutFilter = api.AddressFilterVoutOutputs
-		} else if v, ec := strconv.Atoi(filterParam); ec == nil && v >= 0 {
-			voutFilter = v
-		}
-	}
+	voutFilter := parseVoutFilter(filterParam)
 	switch r.URL.Query().Get("details") {
 	case "basic":
 		accountDetails = api.AccountDetailsBasic
@@ -1141,7 +1158,7 @@ func (s *PublicServer) getAddressQueryParams(r *http.Request, accountDetails api
 	}
 	// Validate gap: non-negative, reasonable max (gap limit typically small, maxGapValue)
 	gap := validateIntParam(r.URL.Query().Get("gap"), 0, 0, maxGapValue)
-	contract := r.URL.Query().Get("contract")
+	contract := queryParam(r, "contract", "contractFilter")
 	withConfirmedNonce, _ := strconv.ParseBool(r.URL.Query().Get("confirmedNonce"))
 	return page, pageSize, accountDetails, &api.AddressFilter{
 		Vout:               voutFilter,
@@ -1613,7 +1630,7 @@ func (s *PublicServer) apiAddress(r *http.Request, apiVersion int) (interface{},
 	if err := s.api.ValidateProtocolsForChain(filter.Protocols); err != nil {
 		return nil, err
 	}
-	secondaryCoin := strings.ToLower(r.URL.Query().Get("secondary"))
+	secondaryCoin := strings.ToLower(queryParam(r, "secondary", "secondaryCurrency"))
 	address, err = s.api.GetAddress(addressParam, page, pageSize, details, filter, secondaryCoin)
 	if err == nil && apiVersion == apiV1 {
 		return s.api.AddressToV1(address), nil
@@ -1647,7 +1664,10 @@ func (s *PublicServer) apiXpub(r *http.Request, apiVersion int) (interface{}, er
 	var err error
 	s.metrics.ExplorerViews.With(common.Labels{"action": "api-xpub"}).Inc()
 	page, pageSize, details, filter, _, gap := s.getAddressQueryParams(r, api.AccountDetailsTxidHistory, txsInAPI)
-	secondaryCoin := strings.ToLower(r.URL.Query().Get("secondary"))
+	if err := s.api.ValidateProtocolsForChain(filter.Protocols); err != nil {
+		return nil, err
+	}
+	secondaryCoin := strings.ToLower(queryParam(r, "secondary", "secondaryCurrency"))
 	address, err = s.api.GetXpubAddress(xpub, page, pageSize, details, filter, gap, secondaryCoin)
 	if err == nil && apiVersion == apiV1 {
 		return s.api.AddressToV1(address), nil
@@ -1711,10 +1731,11 @@ func (s *PublicServer) apiBalanceHistory(r *http.Request, apiVersion int) (inter
 		if err != nil || groupBy == 0 {
 			groupBy = 3600
 		}
-		fiat := r.URL.Query().Get("fiatcurrency")
 		var fiatArray []string
-		if fiat != "" {
+		if fiat := r.URL.Query().Get("fiatcurrency"); fiat != "" {
 			fiatArray = []string{fiat}
+		} else {
+			fiatArray = parseProtocolsQuery(r.URL.Query()["currencies"])
 		}
 		history, err = s.api.GetXpubBalanceHistory(r.URL.Path[i+1:], fromTimestamp, toTimestamp, fiatArray, gap, uint32(groupBy), s.is.BalanceHistoryMaxTxsREST, api.BalanceHistoryTransportREST)
 		if err == nil {
@@ -1804,7 +1825,14 @@ func (s *PublicServer) apiSendTx(r *http.Request, apiVersion int) (interface{}, 
 		}
 	}
 	if len(hex) > 0 {
-		res.Result, err = s.chain.SendRawTransaction(hex, false)
+		// both spellings, as the websocket's case-insensitive JSON reads them
+		var disableAlternativeRPC bool
+		if p := queryParam(r, "disableAlternativeRpc", "disableAlternativeRPC"); p != "" {
+			if disableAlternativeRPC, err = strconv.ParseBool(p); err != nil {
+				return nil, api.NewAPIError("Parameter 'disableAlternativeRpc' cannot be converted to boolean", true)
+			}
+		}
+		res.Result, err = s.chain.SendRawTransaction(hex, disableAlternativeRPC)
 		if err != nil {
 			return nil, api.NewAPIError(err.Error(), true)
 		}

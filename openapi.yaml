@@ -388,6 +388,14 @@ paths:
           schema:
             type: string
             pattern: "^[0-9a-fA-F]+$"
+        - name: disableAlternativeRpc
+          in: query
+          description: >-
+            When true, broadcast only through the backend, not through an alternative RPC provider. Also read as
+            disableAlternativeRPC.
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: Broadcast result.
@@ -413,6 +421,15 @@ paths:
 
         Load estimate: High; validates and forwards to the backend, with cost
         growing with transaction size and backend mempool policy checks.
+      parameters:
+        - name: disableAlternativeRpc
+          in: query
+          description: >-
+            When true, broadcast only through the backend, not through an alternative RPC provider. Also read as
+            disableAlternativeRPC.
+          schema:
+            type: boolean
+            default: false
       requestBody:
         required: true
         content:
@@ -635,6 +652,18 @@ paths:
           schema:
             type: string
             example: usd
+        - name: currencies
+          in: query
+          description: >-
+            Fiat currency codes to include in rates, comma-separated or repeated, as the websocket's currencies. Read
+            only when fiatcurrency is absent.
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              type: string
+              example: usd
         - name: groupBy
           in: query
           description: Aggregation interval in seconds. Defaults to 3600.
@@ -1265,7 +1294,7 @@ components:
     ContractFilter:
       name: contract
       in: query
-      description: Contract address used to filter token data.
+      description: Contract address used to filter token data. Also read as contractFilter, its websocket name.
       schema:
         type: string
     Protocols:
@@ -1282,7 +1311,7 @@ components:
     SecondaryCurrency:
       name: secondary
       in: query
-      description: Secondary currency code used to populate fiat values.
+      description: Secondary currency code used to populate fiat values. Also read as secondaryCurrency, its websocket name.
       schema:
         type: string
         example: usd
@@ -2800,6 +2829,9 @@ components:
           type: integer
         contractFilter:
           type: string
+        filter:
+          type: string
+          description: Filter account history by input/output side (inputs, outputs), or by numeric token/internal filter id, as REST's filter.
         secondaryCurrency:
           type: string
         gap:
@@ -2909,6 +2941,13 @@ components:
       properties:
         descriptor:
           type: string
+        confirmed:
+          type: boolean
+          description: When true, return only confirmed UTXOs.
+        gap:
+          type: integer
+          minimum: 0
+          maximum: 10000
 
     WsBalanceHistoryReq:
       type: object
@@ -2937,6 +2976,9 @@ components:
       properties:
         txid:
           type: string
+        spending:
+          type: boolean
+          description: Include spending transaction metadata for UTXO outputs when available.
 
     WsTransactionSpecificReq:
       type: object

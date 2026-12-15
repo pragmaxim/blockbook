@@ -1103,6 +1103,42 @@ func httpTestsBitcoinType(t *testing.T, ts *httptest.Server) {
 			},
 		},
 		{
+			name:        "apiSendTx disableAlternativeRpc",
+			r:           newGetRequest(ts.URL + "/api/v2/sendtx/123456?disableAlternativeRpc=true"),
+			status:      http.StatusOK,
+			contentType: "application/json; charset=utf-8",
+			body: []string{
+				`{"result":"9876-backend-only"}`,
+			},
+		},
+		{
+			name:        "apiSendTx POST disableAlternativeRPC",
+			r:           newPostRequest(ts.URL+"/api/v2/sendtx/?disableAlternativeRPC=true", "123456"),
+			status:      http.StatusOK,
+			contentType: "application/json; charset=utf-8",
+			body: []string{
+				`{"result":"9876-backend-only"}`,
+			},
+		},
+		{
+			name:        "apiSendTx disableAlternativeRpc invalid",
+			r:           newGetRequest(ts.URL + "/api/v2/sendtx/123456?disableAlternativeRpc=maybe"),
+			status:      http.StatusBadRequest,
+			contentType: "application/json; charset=utf-8",
+			body: []string{
+				`{"error":"Parameter 'disableAlternativeRpc' cannot be converted to boolean"}`,
+			},
+		},
+		{
+			name:        "apiXpub v2 protocols",
+			r:           newGetRequest(ts.URL + "/api/v2/xpub/" + dbtestdata.Xpub + "?protocols=erc4626"),
+			status:      http.StatusBadRequest,
+			contentType: "application/json; charset=utf-8",
+			body: []string{
+				`{"error":"protocols parameter is not supported on this coin"}`,
+			},
+		},
+		{
 			name:        "apiEstimateFee",
 			r:           newGetRequest(ts.URL + "/api/estimatefee/123?conservative=false"),
 			status:      http.StatusOK,

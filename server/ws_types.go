@@ -38,6 +38,7 @@ type WsAccountInfoReq struct {
 	FromHeight        int               `json:"from,omitempty" ts_doc:"Starting block height for transaction filtering."`
 	ToHeight          int               `json:"to,omitempty" ts_doc:"Ending block height for transaction filtering."`
 	ContractFilter    string            `json:"contractFilter,omitempty" ts_doc:"Filter by specific contract address (for token data)."`
+	Filter            string            `json:"filter,omitempty" ts_doc:"Filter account history by input/output side ('inputs', 'outputs'), or by numeric token/internal filter id, as REST's 'filter' query parameter."`
 	SecondaryCurrency string            `json:"secondaryCurrency,omitempty" ts_doc:"Currency code to convert values into (e.g. 'USD')."`
 	Gap               int               `json:"gap,omitempty" ts_doc:"Gap limit for XPUB scanning, if relevant."`
 	ConfirmedNonce    bool              `json:"confirmedNonce,omitempty" ts_doc:"If true, additionally return the confirmed nonce for Ethereum-like addresses (extra backend call)."`
@@ -105,6 +106,8 @@ type WsBlockReq struct {
 // WsAccountUtxoReq is used to request unspent transaction outputs (UTXOs) for a given xpub/address.
 type WsAccountUtxoReq struct {
 	Descriptor string `json:"descriptor" ts_doc:"Address or XPUB descriptor to retrieve UTXOs for."`
+	Confirmed  bool   `json:"confirmed,omitempty" ts_doc:"If true, return only confirmed UTXOs."`
+	Gap        int    `json:"gap,omitempty" ts_doc:"Gap limit for XPUB scanning, if relevant."`
 }
 
 // WsBalanceHistoryReq is used to retrieve a historical balance chart or intervals for an account.
@@ -119,7 +122,8 @@ type WsBalanceHistoryReq struct {
 
 // WsTransactionReq requests details for a specific transaction by its txid.
 type WsTransactionReq struct {
-	Txid string `json:"txid" ts_doc:"Transaction ID to retrieve details for."`
+	Txid     string `json:"txid" ts_doc:"Transaction ID to retrieve details for."`
+	Spending bool   `json:"spending,omitempty" ts_doc:"If true, include the spending transaction of each output, when available."`
 }
 
 // WsMempoolFiltersReq requests mempool filters for scripts of a specific type, after a given timestamp.
